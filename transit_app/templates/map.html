@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>NTNU Bus Delay Virtualization — MQTT Pub/Sub Console</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { 
+            margin: 0; 
+            padding: 0; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; 
+            display: flex; 
+            background: #0f172a;
+        }
+        #map { 
+            width: 100vw; 
+            height: 100vh; 
+            position: relative; 
+        }
+        
+        /* Redesign to a Premium Dark Dashboard */
+        #dashboard {
+            position: absolute; 
+            top: 20px; 
+            right: 20px; 
+            z-index: 1000;
+            background: rgba(15, 23, 42, 0.9); 
+            padding: 20px; 
+            border-radius: 16px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4); 
+            width: 320px; 
+            max-height: 80vh;
+            overflow-y: auto;
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            color: #f8fafc;
+        }
+        
+        h3 { 
+            margin-top: 0; 
+            color: #38bdf8; 
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1); 
+            padding-bottom: 10px; 
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            font-size: 18px;
+        }
+        
+        .bus-card { 
+            background: rgba(30, 41, 59, 0.6); 
+            padding: 12px; 
+            margin-bottom: 12px; 
+            border-radius: 8px; 
+            border-left: 4px solid #38bdf8; 
+            transition: all 0.2s ease-in-out;
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            border-left-width: 4px;
+        }
+        .bus-card:hover {
+            transform: translateY(-2px);
+            background: rgba(30, 41, 59, 0.85);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+        .bus-card.delayed { 
+            border-left-color: #f43f5e; 
+        }
+        
+        .network-delay { 
+            color: #f59e0b; 
+            font-weight: 600; 
+            margin-top: 6px; 
+            display: block; 
+            font-size: 12px;
+        }
+        
+        .status-badge { 
+            display: inline-block; 
+            padding: 3px 8px; 
+            border-radius: 6px; 
+            font-size: 10px; 
+            font-weight: 700; 
+            background: #10b981; 
+            color: white; 
+            text-transform: uppercase;
+        }
+        .status-badge.stuck { 
+            background: #f43f5e; 
+        }
+        .status-badge.blocked { 
+            background: #f59e0b; 
+        }
+        
+        /* Beautiful Rolling MQTT Console */
+        #mqtt-console {
+            position: absolute; 
+            bottom: 20px; 
+            left: 20px; 
+            z-index: 1000;
+            background: rgba(15, 23, 42, 0.95); 
+            padding: 15px; 
+            border-radius: 16px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4); 
+            width: 500px; 
+            height: 220px;
+            display: flex; 
+            flex-direction: column; 
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(12px); 
+            color: #f8fafc; 
+            font-family: 'Fira Code', 'Courier New', Courier, monospace;
+        }
+        #mqtt-console h4 {
+            margin: 0 0 10px 0; 
+            color: #38bdf8; 
+            font-size: 13px; 
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1); 
+            padding-bottom: 6px;
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center;
+        }
+        .console-logs {
+            flex: 1; 
+            overflow-y: auto; 
+            font-size: 11px; 
+            line-height: 1.4; 
+            scrollbar-width: thin;
+        }
+        .log-line { 
+            margin-bottom: 5px; 
+            border-left: 2px solid transparent; 
+            padding-left: 6px; 
+            word-break: break-all;
+        }
+        .log-time { 
+            color: #64748b; 
+            margin-right: 6px; 
+        }
+        .log-event { 
+            display: inline-block; 
+            padding: 1px 4px; 
+            border-radius: 3px; 
+            font-weight: 800; 
+            font-size: 9px; 
+            margin-right: 6px; 
+            color: white;
+            text-transform: uppercase;
+        }
+        
+        .event-conn { background: #0ea5e9; }
+        .event-sub { background: #ec4899; }
+        .event-pub { background: #eab308; color: #0f172a; }
+        .event-broker { background: #22c55e; }
+        .event-alarm { background: #ef4444; }
+
+        .broker-badge {
+            background: rgba(56, 189, 248, 0.15); 
+            color: #38bdf8; 
+            border-radius: 8px; 
+            font-size: 10px; 
+            padding: 2px 8px; 
+            font-weight: 700;
+            border: 1px solid rgba(56, 189, 248, 0.3);
+        }
+        
+        /* Dark Theme Leaflet Customization */
+        .leaflet-container {
+            background: #0f172a !important;
+        }
+        .leaflet-popup-content-wrapper {
+            background: #1e293b !important;
+            color: #f8fafc !important;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+        }
+        .leaflet-popup-tip {
+            background: #1e293b !important;
+        }
+        
+        /* Premium Stop Hover Tooltip Style */
+        .stop-hover-tooltip {
+            background: rgba(15, 23, 42, 0.95) !important;
+            color: #f8fafc !important;
+            border: 1px solid rgba(56, 189, 248, 0.4) !important;
+            border-radius: 8px !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
+            font-family: inherit !important;
+            padding: 8px 12px !important;
+        }
+        .leaflet-tooltip-top:before {
+            border-top-color: rgba(15, 23, 42, 0.95) !important;
+        }
+        
+        /* Premium Persistent Stop Information Panel */
+        #stop-info-panel {
+            position: absolute; 
+            top: 20px; 
+            left: 20px; 
+            z-index: 1000;
+            background: rgba(15, 23, 42, 0.95); 
+            padding: 18px; 
+            border-radius: 16px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4); 
+            width: 320px;
+            max-height: 380px;
+            overflow-y: auto;
+            display: none; 
+            flex-direction: column; 
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            backdrop-filter: blur(12px); 
+            color: #f8fafc;
+            scrollbar-width: thin;
+        }
+        #stop-info-panel h4 {
+            margin: 0 0 10px 0; 
+            color: #38bdf8; 
+            font-size: 13px; 
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1); 
+            padding-bottom: 6px; 
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center;
+        }
+        .route-eta-card {
+            background: rgba(30, 41, 59, 0.6); 
+            padding: 12px; 
+            margin-bottom: 10px; 
+            border-radius: 10px; 
+            border-left: 4px solid #10b981; 
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-left-width: 4px;
+            transition: all 0.2s ease;
+        }
+        .route-eta-card:hover {
+            background: rgba(30, 41, 59, 0.85);
+            transform: translateY(-1px);
+        }
+        .route-eta-card.delayed {
+            border-left-color: #f43f5e;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Persistent Stop Info Panel (Top-layered) -->
+    <div id="stop-info-panel"></div>
+
+    <!-- Left: MQTT Broker Terminal -->
+    <div id="mqtt-console">
+        <h4>
+            <span>📟 MQTT BROKER EVENT CONSOLE (SIMULATED)</span>
+            <span class="broker-badge">Active Connection</span>
+        </h4>
+        <div id="console-logs" class="console-logs">
+            <div class="log-line"><span class="log-time">00:00:00.000</span> <span class="log-event event-broker">SYSTEM</span> Starting Broker...</div>
+        </div>
+    </div>
+
+    <!-- Right: Telemetry Dashboard -->
+    <div id="dashboard">
+        <h3>NTNU Corridor Analytics</h3>
+        <p style="font-size: 12px; color: #94a3b8; margin-bottom: 15px;">
+            <b>Architecture:</b> Pub/Sub (MQTT-like)<br>
+            <b>Publisher:</b> Bus Telemetry Nodes<br>
+            <b>Broker:</b> Django Backend Core
+        </p>
+        <div id="telemetry">Connecting to MQTT Broker...</div>
+    </div>
+
+    <!-- Center: Leaflet Map -->
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map', { zoomControl: false }).setView([25.0180, 121.5300], 14);
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+        // Dark theme map layer (CartoDB Dark Matter)
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '© OpenStreetMap contributors, © CartoDB',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        let dataLayer = null;
+        let activeSelectedStopName = null; // Persistently selected stop
+        let justClickedMarker = false; // Prevent map background click from clearing immediately
+        
+        // Generate a random MQTT client id for the subscriber
+        const clientId = 'sub-frontend-' + Math.random().toString(36).substr(2, 9);
+
+        function featureStyle(feature) {
+            if (feature.properties.type === 'corridor') {
+                return {
+                    color: feature.properties.severity === 'CRITICAL' ? '#f43f5e' : '#10b981',
+                    weight: 6,
+                    opacity: 0.7,
+                    lineCap: 'round'
+                };
+            }
+        }
+
+        function updateMap() {
+            fetch('/?format=geojson&client_id=' + clientId)
+                .then(res => res.json())
+                .then(geojsonData => {
+                    if (dataLayer) { map.removeLayer(dataLayer); }
+
+                    let dashboardHTML = "";
+
+                    geojsonData.features.forEach(f => {
+                        const p = f.properties || {};
+                        // Only create dashboard cards for actual bus features
+                        if (p.type === 'bus') {
+                            const delaySec = p.delay ?? 0;
+                            const realNet = p.real_network_delay ?? 0;
+                            const isDelayed = delaySec > 0;
+                            const badgeClass = p.status === 'STUCK_AT_BERTH' ? 'stuck' : (p.status === 'BLOCKED_BY_278' ? 'blocked' : '');
+                            const statusText = p.status ?? 'N/A';
+
+                            dashboardHTML += `
+                                <div class="bus-card ${isDelayed ? 'delayed' : ''}">
+                                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                                        <strong style="color:#f8fafc;">Route ${p.route || 'N/A'} (${p.id || ''})</strong>
+                                        <span class="status-badge ${badgeClass}">${statusText}</span>
+                                    </div>
+                                    <p style="margin: 8px 0 0 0; font-size: 13px; color:#cbd5e1;">
+                                        Total Apparent Delay: <b>${(delaySec / 60).toFixed(1)}m</b><br>
+                                        ${realNet > 0 ? `<span class="network-delay">⚠ Real Network Delay: ${(realNet / 60).toFixed(1)}m</span>` : ''}
+                                    </p>
+                                </div>`;
+                        }
+                    });
+                    
+                    if (dashboardHTML === "") {
+                        dashboardHTML = `<div style="text-align:center; padding:20px; color:#94a3b8; font-size:13px;">Waiting for publishers to stream topic feeds...</div>`;
+                    }
+                    
+                    document.getElementById('telemetry').innerHTML = dashboardHTML;
+
+                    // Update Persistent Stop Info Panel with ALL routes passing through it
+                    if (activeSelectedStopName) {
+                        let stopPanelHtml = `
+                            <h4>
+                                <span>🚉 Live Station Board</span>
+                                <span style="font-size: 11px; color: #94a3b8; cursor: pointer;" onclick="closeStopPanel()">✕ Close</span>
+                            </h4>
+                            <div style="font-weight: bold; font-size: 16px; color: #f8fafc; margin-bottom: 12px;">${activeSelectedStopName}</div>
+                        `;
+                        
+                        let routesHtml = "";
+                        let matchedFeatures = geojsonData.features.filter(f => f.properties.type === 'stop' && f.properties.stop_name === activeSelectedStopName);
+                        
+                        matchedFeatures.forEach(f => {
+                            const p = f.properties;
+                            const delayMin = p.expected_delay_min ?? 0.0;
+                            const isDelayed = delayMin > 0;
+                            const etaText = p.eta_time && p.eta_time !== 'N/A' ? `${p.eta_time} (${p.eta_min.toFixed(1)} mins away)` : 'Calculating...';
+                            
+                            routesHtml += `
+                                <div class="route-eta-card ${isDelayed ? 'delayed' : ''}">
+                                    <div style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 4px;">
+                                        <span style="color: #38bdf8;">Route ${p.route}</span>
+                                        <span style="font-size: 10px; padding: 2px 6px; border-radius: 4px; background: rgba(56,189,248,0.15); color: #38bdf8; font-weight: bold;">To Terminal</span>
+                                    </div>
+                                    <div style="font-size: 12px; color: #cbd5e1; margin-top: 4px;">
+                                        Accumulated Delay: <span style="font-weight: bold; color: #f43f5e;">${delayMin.toFixed(1)} mins</span>
+                                    </div>
+                                    <div style="font-size: 12px; color: #cbd5e1;">
+                                        Estimated Arrival (ETA): <span style="font-weight: bold; color: #10b981;">${etaText}</span>
+                                    </div>
+                                </div>
+                            `;
+                        });
+                        
+                        if (routesHtml === "") {
+                            routesHtml = `<div style="font-size: 12px; color: #94a3b8; padding: 10px 0;">No telemetry data for this route</div>`;
+                        }
+                        
+                        document.getElementById('stop-info-panel').innerHTML = stopPanelHtml + routesHtml;
+                        document.getElementById('stop-info-panel').style.display = 'flex';
+                    } else {
+                        document.getElementById('stop-info-panel').style.display = 'none';
+                    }
+
+                    dataLayer = L.geoJSON(geojsonData, {
+                        style: featureStyle,
+                        pointToLayer: function (feature, latlng) {
+                            const p = feature.properties || {};
+                            // Stops: smaller dark markers with dynamic hover ETA & delay tooltip
+                            if (p.type === 'stop') {
+                                const stopMarker = L.circleMarker(latlng, {
+                                    radius: 6,
+                                    fillColor: '#94a3b8',
+                                    color: '#1e293b',
+                                    weight: 1.5,
+                                    fillOpacity: 0.9
+                                });
+                                
+                                const hasTelemetry = typeof p.expected_delay_min !== 'undefined';
+                                const delayText = hasTelemetry ? `${p.expected_delay_min.toFixed(1)} mins` : '0.0 mins';
+                                const etaText = (hasTelemetry && p.eta_time !== 'N/A') ? `${p.eta_time} (${p.eta_min.toFixed(1)} mins away)` : 'Calculating...';
+                                
+                                const hoverContent = `
+                                    <div style="font-family: inherit; font-size: 12px; line-height: 1.5; color: #cbd5e1; min-width: 180px;">
+                                        <h4 style="margin: 0 0 6px 0; color: #38bdf8; font-size: 13px; font-weight: 700; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 4px;">🚉 ${p.stop_name ?? 'Unknown Stop'}</h4>
+                                        <div style="margin-top: 4px;">Line: <strong style="color: #f8fafc;">Route ${p.route ?? 'N/A'}</strong></div>
+                                        <div>Accumulated Delay: <strong style="color: #f43f5e;">${delayText}</strong></div>
+                                        <div>Estimated Arrival (ETA): <strong style="color: #10b981;">${etaText}</strong></div>
+                                    </div>
+                                `;
+                                
+                                // Bind sticky tooltip for HOVER
+                                stopMarker.bindTooltip(hoverContent, {
+                                    direction: 'top',
+                                    sticky: true,
+                                    className: 'stop-hover-tooltip'
+                                });
+                                
+                                // Click handler: set global activeSelectedStopName persistently
+                                stopMarker.on('click', function(e) {
+                                    activeSelectedStopName = p.stop_name;
+                                    justClickedMarker = true; // Lock flag to prevent map background click listener
+                                    updateMap(); // Instantly refresh!
+                                });
+                                
+                                return stopMarker;
+                            }
+
+                            // Buses: larger colored markers
+                            const isBus = p.type === 'bus';
+                            if (isBus) {
+                                const color = (p.delay ?? 0) > 0 ? '#f43f5e' : '#38bdf8';
+                                return L.circleMarker(latlng, {
+                                    radius: 10,
+                                    fillColor: color,
+                                    color: '#ffffff',
+                                    weight: 2,
+                                    fillOpacity: 0.9
+                                }).bindPopup(`<b>Bus ${p.route ?? ''} ${p.id ?? ''}</b><br>Status: ${p.status ?? 'N/A'}<br>Direction: ${p.direction}`);
+                            }
+
+                            // Fallback: small grey marker
+                            return L.circleMarker(latlng, {
+                                radius: 5,
+                                fillColor: '#475569',
+                                color: '#1e293b',
+                                weight: 1,
+                                fillOpacity: 0.6
+                            });
+                        }
+                    }).addTo(map);
+                })
+                .catch(err => console.error("Subscriber fetch failed:", err));
+        }
+
+        function updateLogs() {
+            fetch('/mqtt/logs')
+                .then(res => res.json())
+                .then(data => {
+                    const logsContainer = document.getElementById('console-logs');
+                    let logsHtml = "";
+                    (data.logs || []).forEach(log => {
+                        let eventClass = "event-pub";
+                        if (log.event === "CONN") eventClass = "event-conn";
+                        else if (log.event === "SUBSCRIBE") eventClass = "event-sub";
+                        else if (log.event === "BROKER PROCESS") eventClass = "event-broker";
+                        else if (log.event === "BROKER ALARM") eventClass = "event-alarm";
+                        
+                        // Shorten payloads in message log display
+                        const displayMessage = log.message.length > 80 ? log.message.substring(0, 80) + '...' : log.message;
+                        
+                        logsHtml += `
+                            <div class="log-line">
+                                <span class="log-time">${log.time}</span>
+                                <span class="log-event ${eventClass}">${log.event}</span>
+                                <span style="color: #64748b; font-weight: bold;">${log.topic ? log.topic + ' > ' : ''}</span>
+                                <span style="color: #e2e8f0;">${displayMessage}</span>
+                            </div>`;
+                    });
+                    logsContainer.innerHTML = logsHtml;
+                    // Auto scroll to bottom
+                    logsContainer.scrollTop = logsContainer.scrollHeight;
+                })
+                .catch(err => console.error("Log fetch failed:", err));
+        }
+
+        // Connect client and begin polling
+        updateMap();
+        updateLogs();
+        
+        setInterval(() => {
+            updateMap();
+            updateLogs();
+        }, 1000);
+        
+        // Persistent click area listeners
+        map.on('click', function(e) {
+            if (justClickedMarker) {
+                justClickedMarker = false; // Reset lock flag and ignore this bubbling click
+                return;
+            }
+            closeStopPanel();
+        });
+
+        function closeStopPanel() {
+            activeSelectedStopName = null;
+            document.getElementById('stop-info-panel').style.display = 'none';
+        }
+    </script>
+</body>
+</html>
